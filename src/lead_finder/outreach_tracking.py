@@ -87,7 +87,7 @@ def with_latest_email(tracking: OutreachTracking, email: SentEmail | None) -> Ou
     """
     if email is None:
         return tracking
-    if tracking.last_email_at is None:
+    if tracking.last_email_at is None and email.email_type in EMAIL_TYPES:
         return after_email(tracking, email)
     return tracking.model_copy(update={"last_recipient": email.recipient_email or None})
 

@@ -68,6 +68,13 @@ def test_latest_email_fills_a_summary_that_was_never_saved() -> None:
     assert shown.last_recipient == "andre@example.se"
 
 
+def test_a_reply_does_not_overwrite_the_email_sequence() -> None:
+    reply = _email("reply_sent")
+    shown = with_latest_email(OutreachTracking(), reply)
+    assert shown.last_email_type is None
+    assert shown.last_recipient == "andre@example.se"
+
+
 def test_no_logged_email_leaves_tracking_alone() -> None:
     assert with_latest_email(OutreachTracking(), None) == OutreachTracking()
 

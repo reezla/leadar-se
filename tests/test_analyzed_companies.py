@@ -169,6 +169,12 @@ def test_list_companies_shows_who_the_latest_email_went_to() -> None:
                 json=[
                     {
                         "organization_number": "5560000001",
+                        "recipient_email": "info@example.se",
+                        "email_type": "reply_received",
+                        "sent_at": "2026-11-24T06:47:00+00:00",
+                    },
+                    {
+                        "organization_number": "5560000001",
                         "recipient_email": "maria@example.se",
                         "email_type": "followup_1",
                         "sent_at": "2026-11-23T06:47:00+00:00",

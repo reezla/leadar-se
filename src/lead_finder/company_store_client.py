@@ -374,6 +374,8 @@ def _latest_emails(client: httpx.Client) -> dict[str, SentEmail]:
         chunk = response.json()
         for row in chunk:
             org = str(row.get("organization_number") or "")
+            if row.get("email_type") == "reply_received":
+                continue
             if org and org not in latest:
                 latest[org] = sent_email_from_row(row)
         if len(chunk) < _PAGE:

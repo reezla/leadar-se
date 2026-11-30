@@ -58,6 +58,7 @@ class Settings(BaseSettings):
     outreach_max_selected: int = 20
     supabase_url: str | None = None
     supabase_secret_key: str | None = None
+    app_password: str | None = None
 
 
 class Segment(BaseModel):

@@ -9,7 +9,9 @@ if _SRC.exists() and str(_SRC) not in sys.path:
 
 import streamlit as st  # noqa: E402
 
+from lead_finder.config import get_settings  # noqa: E402
 from lead_finder.ui import render_allabolag_tab, render_filters, render_scb_tab  # noqa: E402
+from lead_finder.ui.access_gate import require_access  # noqa: E402
 from lead_finder.ui.analyzed_tab import render_analyzed_tab  # noqa: E402
 from lead_finder.ui.email_page import render_email_page  # noqa: E402
 from lead_finder.ui.layout import inject_layout_styles  # noqa: E402
@@ -18,6 +20,8 @@ from lead_finder.ui.layout import inject_layout_styles  # noqa: E402
 def main() -> None:
     st.set_page_config(page_title="Swedish LiDAR Lead Finder", layout="wide")
     inject_layout_styles()
+    if not require_access(get_settings().app_password):
+        st.stop()
     search = st.Page(
         _search_page,
         title="Find companies",

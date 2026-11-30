@@ -109,6 +109,35 @@ Before using the list for sales, manually review the first 50–100 results:
 
 Use the review to adjust SNI prefixes, keywords, job rules, and weights.
 
+## Product analysis after crawl
+
+Every crawled company is analyzed straight after its site is read. The result picks the
+Norrpoint scanner(s) to recommend and is saved to `companies.recommended_product`,
+`alternative_products`, `buyer_type`, `customer_fit`, `product_analysis` and `analyzed_at`.
+See `norrpoint-scanners.md` for the products and the logic, and `config/scanners.yaml` to tune it.
+
+- With `OPENAI_API_KEY` the model decides (optionally a different model via `ANALYSIS_MODEL`).
+  Without it, the rules in `config/jobs.yaml` are used.
+- **Generate leads** crawls the selected companies and recommends scanners right after.
+- **Recommend scanners** analyzes selected companies that are already crawled, from their
+  saved website text, without crawling again. Use it for older rows or to re-run the analysis.
+- Apply `supabase/migrations/20261012135408_add_product_analysis.sql` first
+  (`supabase db push`, or paste it in the SQL editor). Until then the app keeps working and
+  saves without the analysis columns.
+
+## Contacts
+
+Each crawl keeps two addresses per company:
+
+- `suggested_recipient`: the company inbox (info@, kontakt@), or a published address.
+- `decision_maker_name/title/email`: one person with a decision role and a personal address,
+  best first: VD/CEO, then owner or founder, then technical or unit head (teknisk chef,
+  mätchef, avdelningschef …). Other staff addresses on the page are ignored.
+
+Contact and team pages (kontakt, medarbetare, personal, ledning) are read for addresses only and
+do not use the content page budget. Drafts greet the decision-maker by first name ("Hej Anna,"),
+otherwise "Hej,".
+
 ## HubSpot import
 
 Download the CSV from the application and import it as **Companies** in HubSpot.

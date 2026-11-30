@@ -5,7 +5,7 @@ import httpx
 from lead_finder.config import Settings
 from lead_finder.models import Company, ProductMatch, WebsiteProfile
 from lead_finder.outreach_prompt import spoken_company_name, user_prompt
-from lead_finder.outreach_sender import system_prompt
+from lead_finder.outreach_sender import attach_norrpoint_close, system_prompt
 from lead_finder.outreach_write import OutreachWriter
 
 
@@ -79,7 +79,8 @@ def test_writer_without_api_key_returns_sell_template() -> None:
     )
     assert draft.status == "drafted"
     assert draft.subject == "3d-scanning hos er"
-    assert "Aquasvea AB" in draft.body
+    assert draft.body.startswith("Hej,\n")
+    assert "Aquasvea AB" not in draft.body
     assert "VA-projekt" in draft.body
     assert "Norrpoint" in draft.body
     assert "OPENAI_API_KEY is not configured" in draft.detail
@@ -112,6 +113,9 @@ def test_norrpoint_prompt_is_the_official_file() -> None:
     assert "without AB" in prompt
     assert "No about/project text extracted" in prompt
     assert "general measurement tasks" in prompt
+    assert "Använder ni LiDAR-scanners idag i ert arbete" in prompt
+    assert "Boris Petrović" in prompt
+    assert "Do not write a signature." in prompt
 
 
 def test_norrpoint_writer_sends_the_file_and_parses_fit() -> None:
@@ -147,7 +151,10 @@ def test_norrpoint_writer_sends_the_file_and_parses_fit() -> None:
     assert sent["response_format"] == {"type": "json_object"}
     assert sent["messages"][0]["content"].startswith("You are an expert B2B cold-email writer")
     assert "Norra Tornen" in sent["messages"][1]["content"]
-    assert draft.body == payload["body"]
+    assert draft.body.startswith("Hej,\n\nNorra Tornen är ett befintligt hus.")
+    assert "Boris Petrović" in draft.body
+    assert draft.body.count("Vänliga hälsningar") == 1
+    assert draft.body.endswith("www.norrpoint.se")
     assert draft.subject == "norra tornen"
     assert draft.customer_fit == "moderate"
 
@@ -158,6 +165,21 @@ def test_metricop_system_prompt_is_accessories_not_software() -> None:
     assert "compatibility" in prompt
     assert "field software" not in prompt.casefold()
     assert "customer_fit" in prompt
+
+
+def test_attach_norrpoint_close_replaces_a_model_signoff() -> None:
+    body = (
+        "Hej,\n\n"
+        "Jag såg att ni på Optima Engineering varit engagerade i BAG Kristinehed.\n\n"
+        "Vi på Norrpoint arbetar med handhållna LiDAR-scanners.\n\n"
+        "Vänliga hälsningar,\nNorrpoint"
+    )
+    done = attach_norrpoint_close(body)
+    assert "BAG Kristinehed" in done
+    assert done.count("Vänliga hälsningar") == 1
+    assert "Boris Petrović" in done
+    assert "info@norrpoint.se" in done
+    assert "Co-founder | Norrpoint" in done
 
 
 def test_spoken_company_name_strips_legal_form() -> None:
@@ -180,7 +202,7 @@ def test_writer_falls_back_to_template_when_openai_fails() -> None:
         None,
     )
     assert draft.status == "drafted"
-    assert "Hej Aquasvea AB" in draft.body
+    assert draft.body.startswith("Hej,\n")
     assert draft.detail == "AI generation failed: OpenAI returned HTTP 500."
 
 
@@ -201,3 +223,26 @@ def test_writer_explains_rejected_openai_key() -> None:
     assert draft.detail == (
         "AI generation failed: OpenAI rejected OPENAI_API_KEY (HTTP 401)."
     )
+
+
+def test_template_greets_the_decision_maker_by_first_name() -> None:
+    from lead_finder.models import Contact
+    from lead_finder.outreach_write import template_greeting
+
+    profile = WebsiteProfile(
+        url="https://x.se/",
+        decision_maker=Contact(name="Anna Svensson", title="VD", email="anna@x.se"),
+    )
+    assert template_greeting(profile) == "Hej Anna,"
+    assert template_greeting(WebsiteProfile(url="https://x.se/")) == "Hej,"
+
+
+def test_prompt_names_the_recipient_and_greeting() -> None:
+    from lead_finder.models import Contact
+
+    profile = WebsiteProfile(
+        url="https://x.se/",
+        decision_maker=Contact(name="Anna Svensson", title="VD", email="anna@x.se"),
+    )
+    prompt = user_prompt(Company(organization_number="5560000000", name="X AB"), profile, None)
+    assert 'Recipient: Anna Svensson, VD. Greeting must be exactly "Hej Anna,".' in prompt

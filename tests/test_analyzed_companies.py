@@ -128,6 +128,8 @@ def test_merge_keeps_companies_that_were_filtered_out() -> None:
 
 def test_list_companies_reads_saved_rows() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/outreach_emails"):
+            return httpx.Response(200, json=[])
         assert request.url.params["order"] == "name.asc"
         return httpx.Response(
             200,
@@ -156,6 +158,62 @@ def test_list_companies_reads_saved_rows() -> None:
     companies = store.list_companies()
     assert companies[0].company.domain == "https://example.se"
     assert companies[0].crawled
+
+
+def test_list_companies_shows_who_the_latest_email_went_to() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/outreach_emails"):
+            assert request.url.params["order"] == "sent_at.desc"
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "organization_number": "5560000001",
+                        "recipient_email": "maria@example.se",
+                        "email_type": "followup_1",
+                        "sent_at": "2026-11-23T06:47:00+00:00",
+                    },
+                    {
+                        "organization_number": "5560000001",
+                        "recipient_email": "old@example.se",
+                        "email_type": "initial",
+                        "sent_at": "2026-11-10T06:47:00+00:00",
+                    },
+                ],
+            )
+        return httpx.Response(
+            200,
+            json=[
+                {"organization_number": "5560000001", "name": "Example AB", "active": True},
+                {"organization_number": "5560000002", "name": "Other AB", "active": True},
+            ],
+        )
+
+    store = HttpCompanyStore(
+        "http://supabase.test",
+        "sb_secret_test",
+        transport=httpx.MockTransport(handler),
+    )
+    companies = store.list_companies()
+    assert companies[0].tracking.last_recipient == "maria@example.se"
+    assert companies[0].tracking.status == "contacted"
+    assert companies[1].tracking.last_recipient is None
+
+
+def test_list_companies_still_loads_when_the_email_log_fails() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/outreach_emails"):
+            return httpx.Response(404, text="relation does not exist")
+        return httpx.Response(
+            200, json=[{"organization_number": "5560000001", "name": "Example AB"}]
+        )
+
+    store = HttpCompanyStore(
+        "http://supabase.test",
+        "sb_secret_test",
+        transport=httpx.MockTransport(handler),
+    )
+    assert store.list_companies()[0].tracking.last_recipient is None
 
 
 def _company(

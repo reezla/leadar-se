@@ -20,6 +20,7 @@ def result_columns(
         "Decision maker",
         "Contact status",
         "Last email",
+        "Sent to",
         "Follow-up",
     ]
     crawl = ["About", "Projects"]
@@ -98,6 +99,7 @@ def tracking_columns(scored: ScoredCompany) -> dict[str, str]:
     return {
         "Contact status": "" if tracking.status == "new" else status_label(tracking.status),
         "Last email": last_email_display(tracking),
+        "Sent to": tracking.last_recipient or "",
         "Follow-up": "" if followup is None else followup.isoformat(),
     }
 

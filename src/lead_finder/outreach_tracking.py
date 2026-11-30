@@ -74,8 +74,22 @@ def after_email(tracking: OutreachTracking, email: SentEmail) -> OutreachTrackin
             "last_email_type": email.email_type,
             "last_email_at": email.sent_at,
             "next_followup_at": followup,
+            "last_recipient": email.recipient_email or None,
         }
     )
+
+
+def with_latest_email(tracking: OutreachTracking, email: SentEmail | None) -> OutreachTracking:
+    """Show who the latest logged email went to.
+
+    When the company summary was never updated (email logged elsewhere), fill it from the
+    email. An existing summary keeps its status and follow-up date as the user set them.
+    """
+    if email is None:
+        return tracking
+    if tracking.last_email_at is None:
+        return after_email(tracking, email)
+    return tracking.model_copy(update={"last_recipient": email.recipient_email or None})
 
 
 def followup_due(tracking: OutreachTracking, today: date) -> bool:

@@ -11,6 +11,7 @@ from lead_finder.outreach_tracking import (
     next_email_type,
     tracking_from_row,
     tracking_patch,
+    with_latest_email,
     with_tracking,
 )
 from lead_finder.ui.result_rows import tracking_columns
@@ -45,6 +46,30 @@ def test_logging_an_older_email_does_not_move_the_summary_back() -> None:
     later = OutreachTracking(status="contacted", last_email_type="followup_1", last_email_at=SENT)
     older = _email("initial").model_copy(update={"sent_at": datetime(2026, 10, 1, tzinfo=UTC)})
     assert after_email(later, older) == later
+
+
+def test_latest_email_adds_recipient_but_keeps_a_user_set_followup() -> None:
+    tracking = OutreachTracking(
+        status="meeting",
+        last_email_type="initial",
+        last_email_at=SENT,
+        next_followup_at=date(2026, 12, 24),
+    )
+    shown = with_latest_email(tracking, _email("initial"))
+    assert shown.last_recipient == "andre@example.se"
+    assert shown.status == "meeting"
+    assert shown.next_followup_at == date(2026, 12, 24)
+
+
+def test_latest_email_fills_a_summary_that_was_never_saved() -> None:
+    shown = with_latest_email(OutreachTracking(), _email("initial"))
+    assert shown.status == "contacted"
+    assert shown.last_email_at == SENT
+    assert shown.last_recipient == "andre@example.se"
+
+
+def test_no_logged_email_leaves_tracking_alone() -> None:
+    assert with_latest_email(OutreachTracking(), None) == OutreachTracking()
 
 
 def test_followup_due_only_when_open_and_date_reached() -> None:
@@ -88,6 +113,7 @@ def test_table_shows_status_last_email_and_followup() -> None:
     assert tracking_columns(scored) == {
         "Contact status": "Contacted",
         "Last email": "2026-10-15 · Initial",
+        "Sent to": "andre@example.se",
         "Follow-up": "2026-10-22",
     }
     assert tracking_columns(_company("5560000002"))["Contact status"] == ""

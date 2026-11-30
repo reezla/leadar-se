@@ -36,6 +36,10 @@ def result_column_config(rows: list[dict[str, object]]) -> dict[str, object]:
             help="Date and type of the last email sent to this company.",
             width="small",
         ),
+        "Sent to": st.column_config.TextColumn(
+            "Sent to",
+            help="Address the last logged email went to.",
+        ),
         "Follow-up": st.column_config.TextColumn(
             "Follow-up",
             help="When the next follow-up email is due.",

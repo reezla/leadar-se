@@ -151,6 +151,8 @@ class OutreachTracking(BaseModel):
     last_email_at: datetime | None = None
     next_followup_at: date | None = None
     notes: str = ""
+    # Address of the latest logged email; read from outreach_emails, not stored on companies.
+    last_recipient: str | None = None
 
 
 class SentEmail(BaseModel):

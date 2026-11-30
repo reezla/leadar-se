@@ -7,7 +7,12 @@ import httpx
 
 from lead_finder.company_store_delete import delete_company_rows
 from lead_finder.models import CompanySearchFilters, OutreachTracking, ScoredCompany, SentEmail
-from lead_finder.outreach_tracking import sent_email_from_row, sent_email_row, tracking_patch
+from lead_finder.outreach_tracking import (
+    sent_email_from_row,
+    sent_email_row,
+    tracking_patch,
+    with_latest_email,
+)
 from lead_finder.use_company_search import SearchResult
 from lead_finder.use_company_store import (
     SavedSearch,
@@ -56,6 +61,7 @@ _EMAIL_COLUMNS = (
     "organization_number,recipient_email,recipient_name,email_type,sent_at,subject,body,"
     "gmail_thread_url"
 )
+_LATEST_EMAIL_COLUMNS = "organization_number,recipient_email,recipient_name,email_type,sent_at"
 _COMPANY_COLUMNS = (
     "organization_number,name,workplace_name,sni_codes,activity_description,municipality,county,"
     "postal_address,employee_class,employee_min,employee_max,revenue_class,revenue_min_sek,"
@@ -148,9 +154,22 @@ class HttpCompanyStore:
                         raise
                     logger.warning("Newer columns missing; apply the latest migrations.")
                     rows = _get_pages(client, "/companies", _without_analysis(_COMPANY_COLUMNS))
+                latest = _latest_emails(client)
         except httpx.HTTPError as error:
             raise StoreError(str(error)) from error
-        return [scored_from_store_row(row) for row in rows]
+        companies = [scored_from_store_row(row) for row in rows]
+        return [
+            item.model_copy(
+                update={
+                    "tracking": with_latest_email(
+                        item.tracking, latest.get(item.company.organization_number)
+                    )
+                }
+            )
+            if item.company.organization_number in latest
+            else item
+            for item in companies
+        ]
 
     def delete_companies(self, organization_numbers: list[str]) -> SaveOutcome:
         try:
@@ -334,6 +353,31 @@ def _get_pages(client: httpx.Client, path: str, select: str) -> list[dict[str, o
         rows.extend(chunk)
         if len(chunk) < _PAGE:
             return rows
+        offset += _PAGE
+
+
+def _latest_emails(client: httpx.Client) -> dict[str, SentEmail]:
+    """Newest logged email per company. Missing table or error: no recipients shown."""
+    latest: dict[str, SentEmail] = {}
+    offset = 0
+    while True:
+        params = {
+            "select": _LATEST_EMAIL_COLUMNS,
+            "order": "sent_at.desc",
+            "limit": str(_PAGE),
+            "offset": str(offset),
+        }
+        response = client.get("/outreach_emails", params=params)
+        if response.status_code >= 400:
+            logger.warning("Could not read the email log: %s", _detail(response))
+            return latest
+        chunk = response.json()
+        for row in chunk:
+            org = str(row.get("organization_number") or "")
+            if org and org not in latest:
+                latest[org] = sent_email_from_row(row)
+        if len(chunk) < _PAGE:
+            return latest
         offset += _PAGE
 
 

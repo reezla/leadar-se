@@ -11,10 +11,14 @@ from lead_finder.models import (
     Company,
     CompanyAnalysis,
     CompanySearchFilters,
+    Contact,
+    OutreachTracking,
     ScoredCompany,
     ScoreReason,
+    SentEmail,
     WebsiteProfile,
 )
+from lead_finder.outreach_tracking import tracking_from_row
 from lead_finder.sni_resolve import expand_sni_prefixes
 from lead_finder.use_company_search import SearchResult
 
@@ -71,6 +75,16 @@ class CompanyStore(Protocol):
     def list_companies(self) -> list[ScoredCompany]: ...
 
     def delete_companies(self, organization_numbers: list[str]) -> SaveOutcome: ...
+
+    def update_tracking(
+        self,
+        organization_number: str,
+        tracking: OutreachTracking,
+    ) -> SaveOutcome: ...
+
+    def list_sent_emails(self, organization_number: str) -> list[SentEmail]: ...
+
+    def log_email(self, email: SentEmail) -> SaveOutcome: ...
 
 
 def query_key(segment_key: str, filters: CompanySearchFilters) -> str:
@@ -173,12 +187,32 @@ def crawl_patch(scored: ScoredCompany) -> dict[str, object]:
         "pages_fetched": pages,
         "website_source": None if profile is None else _db_text(profile.source),
         "suggested_recipient": None if profile is None else _db_text(profile.suggested_recipient),
+        **_contact_patch(None if profile is None else profile.decision_maker),
         "crawl_status": scored.crawl_status,
         "crawl_detail": _db_text(scored.crawl_detail) or "",
     }
     if scored.company.domain:
         patch["domain"] = _db_text(scored.company.domain)
     return patch
+
+
+def _contact_patch(contact: Contact | None) -> dict[str, object]:
+    return {
+        "decision_maker_name": None if contact is None else _db_text(contact.name) or None,
+        "decision_maker_title": None if contact is None else _db_text(contact.title) or None,
+        "decision_maker_email": None if contact is None else _db_text(contact.email),
+    }
+
+
+def _contact_from_row(row: dict[str, object]) -> Contact | None:
+    email = _blank(row.get("decision_maker_email"))
+    if email is None:
+        return None
+    return Contact(
+        name=_blank(row.get("decision_maker_name")) or "",
+        title=_blank(row.get("decision_maker_title")) or "",
+        email=email,
+    )
 
 
 def scored_from_store_row(row: dict[str, object]) -> ScoredCompany:
@@ -198,8 +232,9 @@ def _scored_from_row(row: dict[str, object]) -> ScoredCompany:
     source = _blank(row.get("website_source"))
     email = _blank(row.get("suggested_recipient"))
     pages = _texts(row.get("pages_fetched"))
+    person = _contact_from_row(row)
     website = None
-    if domain or about or projects or pages or source or email:
+    if domain or about or projects or pages or source or email or person:
         website = WebsiteProfile(
             url=domain or "",
             about_text=about,
@@ -207,6 +242,7 @@ def _scored_from_row(row: dict[str, object]) -> ScoredCompany:
             pages_fetched=pages,
             source=source or "google",
             suggested_recipient=email,
+            decision_maker=person,
         )
     retrieved = row.get("retrieved_at")
     retrieved_at = datetime.now(UTC)
@@ -239,6 +275,7 @@ def _scored_from_row(row: dict[str, object]) -> ScoredCompany:
         website=website,
         crawl_status=_blank(row.get("crawl_status")),
         crawl_detail=str(row.get("crawl_detail") or ""),
+        tracking=tracking_from_row(row),
     )
 
 

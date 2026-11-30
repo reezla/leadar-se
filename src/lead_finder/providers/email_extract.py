@@ -5,6 +5,7 @@ from urllib.parse import unquote
 
 from bs4 import BeautifulSoup
 
+from lead_finder.models import Contact
 from lead_finder.providers.google_search_parse import hostname
 
 GENERIC_LOCAL_PARTS = {"info", "kontakt", "contact", "hello", "hej", "sales", "order"}
@@ -35,6 +36,20 @@ _EMAIL_RE = re.compile(
     re.IGNORECASE,
 )
 _NAME_WINDOW = 400
+_ROLE_WINDOW = 300
+# Who can decide on a scanner purchase, best first. Matched near a personal address.
+_ROLES = (
+    (1, re.compile(r"(?<!\w)(vd|verkställande direktör|ceo|managing director)(?!\w)", re.I)),
+    (2, re.compile(r"(?<!\w)(grundare|delägare|ägare|founder|co-founder|owner)(?!\w)", re.I)),
+    (
+        3,
+        re.compile(
+            r"(?<!\w)(teknisk chef|teknikchef|mätchef|affärsområdeschef|avdelningschef|"
+            r"kontorschef|regionchef|platschef|produktionschef|inköpschef|cto)(?!\w)",
+            re.I,
+        ),
+    ),
+)
 
 
 def suggested_email(html: str, *, page_url: str | None = None) -> str | None:
@@ -52,6 +67,54 @@ def suggested_email(html: str, *, page_url: str | None = None) -> str | None:
         elif kind == "published":
             published = published or address
     return generic or resolved or published
+
+
+def decision_maker(html: str, *, page_url: str | None = None) -> tuple[int, Contact] | None:
+    """Best-ranked person with a decision role and a personal same-site address.
+
+    Returns (rank, contact); rank 1 = VD/CEO, 2 = owner/founder, 3 = technical or unit head.
+    Generic inboxes (info@, kontakt@) are never returned here; they stay suggested_recipient.
+    """
+    host = hostname(page_url) if page_url else ""
+    text = _visible_text(html)
+    best: tuple[int, Contact] | None = None
+    previous_end = 0
+    for match in _EMAIL_RE.finditer(text):
+        segment = text[max(previous_end, match.start() - _ROLE_WINDOW) : match.start()]
+        previous_end = match.end()
+        kind, address = _classify(match.group(1), match.group(2), host, text[: match.start()])
+        if kind not in {"published", "resolved"}:
+            continue
+        role = _role(segment)
+        if role is None:
+            continue
+        rank, title = role
+        if best is not None and best[0] <= rank:
+            continue
+        domain = address.split("@", 1)[1]
+        person = _person_for(segment, domain)
+        name = " ".join(person) if person else _name_from_local(address.split("@", 1)[0])
+        best = (rank, Contact(name=name, title=title, email=address))
+    return best
+
+
+def _role(segment: str) -> tuple[int, str] | None:
+    found: tuple[int, int, str] | None = None
+    for rank, pattern in _ROLES:
+        for hit in pattern.finditer(segment):
+            # The role written closest to the address wins within the same rank.
+            candidate = (rank, -hit.start(), hit.group(1))
+            if found is None or candidate < found:
+                found = candidate
+    if found is None:
+        return None
+    title = found[2]
+    return found[0], title.upper() if len(title) <= 3 else title[:1].upper() + title[1:]
+
+
+def _name_from_local(local: str) -> str:
+    parts = [part for part in re.split(r"[._-]+", local) if part.isalpha() and len(part) > 1]
+    return " ".join(part.capitalize() for part in parts[:3])
 
 
 def _visible_text(html: str) -> str:

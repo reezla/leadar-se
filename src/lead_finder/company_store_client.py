@@ -6,7 +6,8 @@ from datetime import UTC, datetime
 import httpx
 
 from lead_finder.company_store_delete import delete_company_rows
-from lead_finder.models import CompanySearchFilters, ScoredCompany
+from lead_finder.models import CompanySearchFilters, OutreachTracking, ScoredCompany, SentEmail
+from lead_finder.outreach_tracking import sent_email_from_row, sent_email_row, tracking_patch
 from lead_finder.use_company_search import SearchResult
 from lead_finder.use_company_store import (
     SavedSearch,
@@ -33,6 +34,9 @@ _SEARCH_COLUMNS = (
 )
 _UPSERT = "resolution=merge-duplicates,return=minimal"
 _ANALYSIS_COLUMNS = (
+    "decision_maker_name",
+    "decision_maker_title",
+    "decision_maker_email",
     "recommended_product",
     "alternative_products",
     "buyer_type",
@@ -40,12 +44,26 @@ _ANALYSIS_COLUMNS = (
     "product_analysis",
     "analyzed_at",
 )
+_TRACKING_COLUMNS = (
+    "outreach_status",
+    "last_email_type",
+    "last_email_at",
+    "next_followup_at",
+    "outreach_notes",
+)
+_NEWER_COLUMNS = (*_ANALYSIS_COLUMNS, *_TRACKING_COLUMNS)
+_EMAIL_COLUMNS = (
+    "organization_number,recipient_email,recipient_name,email_type,sent_at,subject,body,"
+    "gmail_thread_url"
+)
 _COMPANY_COLUMNS = (
     "organization_number,name,workplace_name,sni_codes,activity_description,municipality,county,"
     "postal_address,employee_class,employee_min,employee_max,revenue_class,revenue_min_sek,"
     "revenue_max_sek,active,source,retrieved_at,score,score_reasons,missing_data,domain,about_text,"
-    "projects_text,pages_fetched,website_source,suggested_recipient,crawl_status,crawl_detail,"
-    "recommended_product,alternative_products,buyer_type,customer_fit,product_analysis,analyzed_at"
+    "projects_text,pages_fetched,website_source,suggested_recipient,decision_maker_name,"
+    "decision_maker_title,decision_maker_email,crawl_status,crawl_detail,"
+    "recommended_product,alternative_products,buyer_type,customer_fit,product_analysis,analyzed_at,"
+    "outreach_status,last_email_type,last_email_at,next_followup_at,outreach_notes"
 )
 _PAGE = 1000
 
@@ -128,7 +146,7 @@ class HttpCompanyStore:
                 except StoreError as error:
                     if not _missing_column(str(error)):
                         raise
-                    logger.warning("Analysis columns missing; apply the latest migration.")
+                    logger.warning("Newer columns missing; apply the latest migrations.")
                     rows = _get_pages(client, "/companies", _without_analysis(_COMPANY_COLUMNS))
         except httpx.HTTPError as error:
             raise StoreError(str(error)) from error
@@ -142,6 +160,54 @@ class HttpCompanyStore:
             logger.warning("Company delete failed: %s", error)
             return SaveOutcome(error=str(error))
         return failed or SaveOutcome()
+
+    def update_tracking(self, organization_number: str, tracking: OutreachTracking) -> SaveOutcome:
+        try:
+            with self._open() as client:
+                response = client.patch(
+                    "/companies",
+                    params={"organization_number": f"eq.{organization_number}"},
+                    headers={"Prefer": "return=minimal"},
+                    json=tracking_patch(tracking),
+                )
+        except httpx.HTTPError as error:
+            logger.warning("Outreach status save failed: %s", error)
+            return SaveOutcome(error=str(error))
+        if response.status_code >= 400:
+            return SaveOutcome(error=_detail(response))
+        return SaveOutcome()
+
+    def list_sent_emails(self, organization_number: str) -> list[SentEmail]:
+        try:
+            with self._open() as client:
+                response = client.get(
+                    "/outreach_emails",
+                    params={
+                        "select": _EMAIL_COLUMNS,
+                        "organization_number": f"eq.{organization_number}",
+                        "order": "sent_at.desc",
+                    },
+                )
+        except httpx.HTTPError as error:
+            raise StoreError(str(error)) from error
+        if response.status_code >= 400:
+            raise StoreError(_detail(response))
+        return [sent_email_from_row(row) for row in response.json()]
+
+    def log_email(self, email: SentEmail) -> SaveOutcome:
+        try:
+            with self._open() as client:
+                response = client.post(
+                    "/outreach_emails",
+                    headers={"Prefer": "return=minimal"},
+                    json=sent_email_row(email),
+                )
+        except httpx.HTTPError as error:
+            logger.warning("Email log failed: %s", error)
+            return SaveOutcome(error=str(error))
+        if response.status_code >= 400:
+            return SaveOutcome(error=_detail(response))
+        return SaveOutcome()
 
     def _open(self) -> httpx.Client:
         kwargs: dict[str, object] = {}
@@ -163,7 +229,7 @@ class HttpCompanyStore:
 def _post_companies(client: httpx.Client, rows: list[dict[str, object]]) -> SaveOutcome | None:
     response = _upsert(client, rows)
     if response.status_code >= 400 and _missing_column(response.text):
-        logger.warning("Analysis columns missing; saving without them. Apply the latest migration.")
+        logger.warning("Newer columns missing; saving without them. Apply the latest migrations.")
         response = _upsert(client, [_strip_analysis(row) for row in rows])
     if response.status_code >= 400:
         return SaveOutcome(error=_detail(response))
@@ -182,7 +248,7 @@ def _upsert(client: httpx.Client, rows: list[dict[str, object]]) -> httpx.Respon
 def _missing_column(text: str) -> bool:
     folded = text.casefold()
     hit = "42703" in folded or "pgrst204" in folded or "does not exist" in folded
-    return hit and any(column in folded for column in _ANALYSIS_COLUMNS)
+    return hit and any(column in folded for column in _NEWER_COLUMNS)
 
 
 def _strip_analysis(row: dict[str, object]) -> dict[str, object]:
@@ -190,7 +256,7 @@ def _strip_analysis(row: dict[str, object]) -> dict[str, object]:
 
 
 def _without_analysis(columns: str) -> str:
-    return ",".join(part for part in columns.split(",") if part not in _ANALYSIS_COLUMNS)
+    return ",".join(part for part in columns.split(",") if part not in _NEWER_COLUMNS)
 
 
 def _record_search(

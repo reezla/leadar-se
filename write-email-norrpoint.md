@@ -15,7 +15,7 @@ Return JSON only:
 {"subject":"...","body":"...","customer_fit":"weak|moderate|strong","customer_fit_reason":"..."}
 
 - `subject` is the subject line only. No `Subject:`, no `subject:`, no quotes, no English labels.
-- `body` is only the opening. It must start with `Hej,`. Never include the subject in the body. Do not write the closing question or the signature.
+- `body` is only the opening. It must start with the greeting given in the input: `Hej {first name},` when a Recipient is named, otherwise `Hej,`. Never include the subject in the body. Do not write the closing question or the signature.
 - `customer_fit` is exactly `weak`, `moderate`, or `strong`.
 - `customer_fit_reason` is one short English sentence citing a real fact copied from About or Projects. If those fields are empty or say no text was extracted, say that. Never invent work they do.
 - Do not wrap the JSON in markdown.
@@ -72,7 +72,7 @@ BODY STRUCTURE
 Write only the greeting and two paragraphs, each separated by a blank line. Stop after the Norrpoint paragraph. The question and signature are added after that paragraph. Do not write them.
 
 0. GREETING
-Start with `Hej,`
+Use the greeting from the input line "Recipient": `Hej Anna,` when a person is named, otherwise `Hej,`. Never use a company name in the greeting.
 
 1. PERSONAL OBSERVATION
 One short paragraph. Name something specific from the research.
@@ -239,7 +239,7 @@ Before producing the final email, silently check:
 1. Does the first sentence use "Jag såg att ni på {spoken name}" without AB?
 2. Is a real project name from the research in the first paragraph, if one exists?
 3. Is the personalization based on actual provided information?
-4. Does the body start with Hej, contain no subject line, and stop after the Norrpoint paragraph?
+4. Does the body start with the given greeting (Hej {first name}, or Hej,), contain no subject line, and stop after the Norrpoint paragraph?
 5. Did I leave out the question, "Hör gärna av dig", and the signature?
 6. Does the Norrpoint paragraph keep the handheld LiDAR sentence, with the exempelvis clause tied to the observation?
 7. Did I introduce Norrpoint in one short paragraph?

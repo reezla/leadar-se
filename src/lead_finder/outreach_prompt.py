@@ -36,7 +36,8 @@ def user_prompt(
         f"Website: {profile.url}\n"
         f"SNI: {sni}\n"
         f"Size: {size}\n"
-        f"Catalog job (optional context, do not force a SKU): {job or 'none'}\n\n"
+        f"Catalog job (optional context, do not force a SKU): {job or 'none'}\n"
+        f"{recipient_line(profile)}\n"
         f'First sentence must start: "Jag såg att ni på {spoken} …" '
         "Do not include AB.\n"
         "Estimate customer_fit from About and Projects only. "
@@ -53,6 +54,17 @@ def user_prompt(
             f"{previous.strip()}\n"
         )
     return text
+
+
+def recipient_line(profile: WebsiteProfile) -> str:
+    person = profile.decision_maker
+    if person is None or not person.first_name():
+        return 'Recipient: unknown person. Greeting must be exactly "Hej,".\n'
+    title = f", {person.title}" if person.title else ""
+    return (
+        f"Recipient: {person.name}{title}. "
+        f'Greeting must be exactly "Hej {person.first_name()},".\n'
+    )
 
 
 def analysis_block(analysis: CompanyAnalysis | None) -> str:

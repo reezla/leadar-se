@@ -102,6 +102,7 @@ class OutreachWriter:
             body=body,
             status="drafted",
             suggested_recipient=profile.suggested_recipient,
+            decision_maker=profile.decision_maker,
             website=profile,
             customer_fit=fit,
             customer_fit_reason=reason,
@@ -119,6 +120,7 @@ def template_draft(
     brand = sender_label(sender)
     snippet = _snippet(profile.about_text or profile.projects_text)
     observed = f"{snippet}\n\n" if snippet else ""
+    greeting = template_greeting(profile)
     if sender_label(sender) == "Metricop":
         subject = "fältillbehör"
         job = (
@@ -133,17 +135,18 @@ def template_draft(
         subject = "3d-scanning hos er"
         job = "På den sortens hus tar trånga utrymmen tid med stativ."
         offer = "Norrpoints handhållna LiDAR är till för just det, med hög precision."
-        body = attach_norrpoint_close(f"Hej {company.name},\n\n{observed}{job}\n\n{offer}")
+        body = attach_norrpoint_close(f"{greeting}\n\n{observed}{job}\n\n{offer}")
         return OutreachDraft(
             subject=subject,
             body=body,
             status="drafted",
             detail=detail,
             suggested_recipient=profile.suggested_recipient,
+            decision_maker=profile.decision_maker,
             website=profile,
         )
     body = (
-        f"Hej {company.name},\n\n{observed}{job}\n\n{offer}\n\n{ask}\n\n"
+        f"{greeting}\n\n{observed}{job}\n\n{offer}\n\n{ask}\n\n"
         f"Vänliga hälsningar\n{brand}"
     )
     return OutreachDraft(
@@ -152,8 +155,16 @@ def template_draft(
         status="drafted",
         detail=detail,
         suggested_recipient=profile.suggested_recipient,
+        decision_maker=profile.decision_maker,
         website=profile,
     )
+
+
+def template_greeting(profile: WebsiteProfile) -> str:
+    """Never greet a company by its legal name; use the decision-maker's first name or Hej,."""
+    person = profile.decision_maker
+    first = person.first_name() if person is not None else ""
+    return f"Hej {first}," if first else "Hej,"
 
 
 def openai_error_detail(error: Exception) -> str:

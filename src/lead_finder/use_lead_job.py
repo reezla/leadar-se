@@ -34,6 +34,7 @@ class LeadJob:
     delivered: int = 0
     client: httpx.Client | None = None
     store: CompanyStore | None = None
+    kind: str = "crawl"
 
     def add_notice(self, message: str) -> None:
         with self.lock:
@@ -89,11 +90,14 @@ def start_lead_job(
     *,
     work: Work | None = None,
     store: CompanyStore | None = None,
+    kind: str = "crawl",
 ) -> LeadJob:
-    job = LeadJob(result=result, pending=list(pending), total=len(pending), store=store)
+    job = LeadJob(
+        result=result, pending=list(pending), total=len(pending), store=store, kind=kind
+    )
     _jobs[session_key] = job
     thread = threading.Thread(
-        target=work or _crawl_pending,
+        target=work or (_analyze_pending if kind == "analyze" else _crawl_pending),
         args=(job,),
         name=f"lead-crawl-{session_key}",
         daemon=True,
@@ -106,6 +110,12 @@ def _crawl_pending(job: LeadJob) -> None:
     from lead_finder.use_lead_crawl_pool import crawl_pending
 
     crawl_pending(job)
+
+
+def _analyze_pending(job: LeadJob) -> None:
+    from lead_finder.use_lead_crawl_pool import analyze_pending
+
+    analyze_pending(job)
 
 
 def _save_crawl(job: LeadJob, result: SearchResult, org: str) -> None:
@@ -134,8 +144,16 @@ def _finish(job: LeadJob, done: int) -> None:
         job.done = done
         job.phase = "done"
         if job.stop.is_set():
-            job.summary = f"Crawl stopped at {done} of {job.total}."
+            job.summary = f"{_noun(job)} stopped at {done} of {job.total}."
         elif job.stopped:
-            job.summary = f"Crawl stopped after {done} of {job.total}."
+            job.summary = f"{_noun(job)} stopped after {done} of {job.total}."
         else:
-            job.summary = f"Crawled {done} of {job.total}."
+            job.summary = f"{_verb(job)} {done} of {job.total}."
+
+
+def _noun(job: LeadJob) -> str:
+    return "Analysis" if job.kind == "analyze" else "Crawl"
+
+
+def _verb(job: LeadJob) -> str:
+    return "Analyzed" if job.kind == "analyze" else "Crawled"

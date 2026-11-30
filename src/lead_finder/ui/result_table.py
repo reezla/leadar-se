@@ -21,7 +21,26 @@ def result_column_config(rows: list[dict[str, object]]) -> dict[str, object]:
         "Company": st.column_config.TextColumn(width=max(int((longest * 8 + 36) * 0.6), 96)),
         "Analyzed": st.column_config.TextColumn("Analyzed", width="small"),
         "Website": st.column_config.LinkColumn("Website"),
-        "Email": st.column_config.TextColumn("Email"),
+        "Email": st.column_config.TextColumn("Email", help="Company inbox, e.g. info@."),
+        "Decision maker": st.column_config.TextColumn(
+            "Decision maker",
+            help="VD, owner or technical head found on the site, with a personal address.",
+        ),
+        "Contact status": st.column_config.TextColumn(
+            "Contact status",
+            help="Outreach status: contacted, replied, meeting, and so on. Blank means new.",
+            width="small",
+        ),
+        "Last email": st.column_config.TextColumn(
+            "Last email",
+            help="Date and type of the last email sent to this company.",
+            width="small",
+        ),
+        "Follow-up": st.column_config.TextColumn(
+            "Follow-up",
+            help="When the next follow-up email is due.",
+            width="small",
+        ),
         "About": st.column_config.TextColumn("About"),
         "Projects": st.column_config.TextColumn("Projects"),
         "Email body": st.column_config.TextColumn("Email body"),

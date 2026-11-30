@@ -45,15 +45,17 @@ def lead_success_message(
     summary: str,
     error: str,
 ) -> str | None:
-    if error or not summary.startswith("Crawled ") or total <= 0:
+    analyzed = summary.startswith("Analyzed ")
+    if error or not (summary.startswith("Crawled ") or analyzed) or total <= 0:
         return None
     crawled = sum(1 for record in records if record.get("crawl_status") == "crawled")
     if crawled <= 0:
         return None
+    lead = "Scanners recommended for" if analyzed else "Leads generated for"
     if crawled == total:
         noun = "company" if crawled == 1 else "companies"
-        return f"Leads generated for {crawled} {noun}."
-    return f"Leads generated for {crawled} of {total} companies."
+        return f"{lead} {crawled} {noun}."
+    return f"{lead} {crawled} of {total} companies."
 
 
 def format_crawl_estimate(seconds: int) -> str:

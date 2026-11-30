@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 from lead_finder.models import ScoredCompany
+from lead_finder.outreach_tracking import followup_due
 from lead_finder.use_company_search import SearchResult, SearchSummary
 from lead_finder.use_company_store import CompanyStore, SavedSearch
 from lead_finder.use_saved_search import companies_in_saved_search
@@ -18,6 +20,7 @@ class AnalyzedFilters:
     email: str = "any"
     search_key: str = ""
     sni_codes: tuple[str, ...] = ()
+    outreach: str = "any"
 
 
 def load_analyzed_companies(store: CompanyStore) -> SearchResult:
@@ -36,9 +39,16 @@ def filter_analyzed(
     companies: list[ScoredCompany],
     filters: AnalyzedFilters,
     searches: list[SavedSearch] | None = None,
+    *,
+    today: date | None = None,
 ) -> list[ScoredCompany]:
     narrowed = _for_saved_search(companies, filters.search_key, searches or [])
-    return [item for item in narrowed if _matches(item, filters)]
+    day = today or date.today()
+    return [
+        item
+        for item in narrowed
+        if _matches(item, filters) and _matches_outreach(item, filters.outreach, day)
+    ]
 
 
 def sni_options(companies: list[ScoredCompany]) -> list[tuple[str, int]]:
@@ -61,7 +71,11 @@ def merge_analyzed(full: SearchResult, updated: SearchResult) -> SearchResult:
 def analyzed_summary(companies: list[ScoredCompany]) -> str:
     websites = sum(has_website(item) for item in companies)
     crawled = sum(item.crawl_status == "crawled" for item in companies)
-    return f"{len(companies)} companies · {websites} with a website · {crawled} crawled"
+    contacted = sum(item.tracking.status != "new" for item in companies)
+    return (
+        f"{len(companies)} companies · {websites} with a website · {crawled} crawled"
+        f" · {contacted} contacted"
+    )
 
 
 def has_website(scored: ScoredCompany) -> bool:
@@ -124,6 +138,14 @@ def _matches(scored: ScoredCompany, filters: AnalyzedFilters) -> bool:
     if filters.email == "yes" and not email:
         return False
     return not (filters.email == "no" and email)
+
+
+def _matches_outreach(scored: ScoredCompany, outreach: str, today: date) -> bool:
+    if outreach == "any":
+        return True
+    if outreach == "due":
+        return followup_due(scored.tracking, today)
+    return scored.tracking.status == outreach
 
 
 def _matches_text(scored: ScoredCompany, text: str) -> bool:

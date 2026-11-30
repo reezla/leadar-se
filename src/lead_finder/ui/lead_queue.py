@@ -50,6 +50,24 @@ def start_lead_queue(
     start_lead_job(session_key, result, pending, store=get_company_store())
 
 
+def start_analysis_queue(
+    result: SearchResult,
+    org_numbers: list[str],
+    *,
+    session_key: str,
+) -> None:
+    """Recommend scanners for the selected companies from saved website text, without crawling."""
+    if get_lead_job(session_key) is not None:
+        return
+    pending = companies_to_crawl(result, org_numbers)
+    if not pending:
+        push_notice(session_key, "Select companies to recommend scanners for.")
+        return
+    st.session_state[f"{session_key}_lead_summary"] = ""
+    st.session_state[f"{session_key}_pinned_orgs"] = list(pending)
+    start_lead_job(session_key, result, pending, store=get_company_store(), kind="analyze")
+
+
 def render_lead_queue_status(session_key: str) -> None:
     if get_lead_job(session_key) is not None:
         return
@@ -88,9 +106,11 @@ def _show_progress(session_key: str, stopping: bool, snapshot: dict[str, object]
             concurrency=get_settings().website_crawl_concurrency,
         )
     )
-    label = "Stopping crawl..." if stopping else str(snapshot["message"])
+    job = get_lead_job(session_key)
+    noun = "analysis" if job is not None and job.kind == "analyze" else "crawl"
+    label = f"Stopping {noun}..." if stopping else str(snapshot["message"])
     st.progress(min(done / total, 1.0), text=f"{label} · {estimate} left")
-    if st.button("Stop crawl", key=f"stop_crawl_{session_key}", disabled=stopping):
+    if st.button(f"Stop {noun}", key=f"stop_crawl_{session_key}", disabled=stopping):
         request_stop(session_key)
 
 

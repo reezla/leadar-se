@@ -4,6 +4,7 @@ import streamlit as st
 
 from lead_finder.models import Company, ScoredCompany
 from lead_finder.ui.copy_field import render_readonly_field, render_readonly_pair
+from lead_finder.ui.outreach_log import render_outreach_section
 from lead_finder.ui.result_rows import employee_display, score_explanation
 from lead_finder.use_analyzed_companies import crawl_label, has_email
 
@@ -24,6 +25,7 @@ def render_company_sheet(
             st.rerun()
         _pick_company(alternatives or [], company.organization_number, session_key)
         _facts(scored)
+        render_outreach_section(scored)
         org = company.organization_number
         about_column, projects_column = st.columns(2)
         about = (scored.website.about_text if scored.website else None) or ""

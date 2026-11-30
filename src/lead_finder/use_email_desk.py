@@ -11,7 +11,10 @@ from lead_finder.use_result_selection import results_editor_key, selected_rows, 
 
 UPLOADED_KEY = "uploaded_result"
 UPLOADED_LABEL = "Uploaded file"
+SAVED_KEY = "email_saved"
+SAVED_LABEL = "Saved companies"
 SOURCE_KEYS = (
+    (SAVED_KEY, SAVED_LABEL),
     (UPLOADED_KEY, UPLOADED_LABEL),
     ("search_result", "SCB search"),
     ("allabolag_result", "Allabolag"),
@@ -115,3 +118,30 @@ def selected_org_numbers(companies: list[ScoredCompany], indices: list[int]) -> 
             chosen.append(companies[index].company.organization_number)
     return list(dict.fromkeys(chosen))
 
+
+
+SAVED_VIEWS = {
+    "Good fit (strong or moderate)": "fit",
+    "Scanner recommended": "recommended",
+    "Crawled": "crawled",
+    "All saved": "all",
+}
+
+
+def saved_view(companies: list[ScoredCompany], view: str) -> list[ScoredCompany]:
+    """Narrow the saved companies to the ones worth writing to, best score first."""
+    if view == "fit":
+        picked = [item for item in companies if _fit(item) in {"strong", "moderate"}]
+    elif view == "recommended":
+        picked = [item for item in companies if item.analysis and item.analysis.recommended_product]
+    elif view == "crawled":
+        picked = [item for item in companies if item.crawl_status == "crawled"]
+    else:
+        picked = list(companies)
+    return sorted(picked, key=lambda item: (-item.score, item.company.name.casefold()))
+
+
+def _fit(scored: ScoredCompany) -> str:
+    if scored.analysis is not None and scored.analysis.customer_fit:
+        return scored.analysis.customer_fit
+    return scored.outreach.customer_fit if scored.outreach is not None else ""

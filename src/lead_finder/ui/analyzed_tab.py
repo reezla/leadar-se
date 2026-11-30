@@ -5,6 +5,7 @@ import logging
 import streamlit as st
 
 from lead_finder.models import ScoredCompany
+from lead_finder.outreach_tracking import STATUSES
 from lead_finder.ui.results import render_results
 from lead_finder.ui.sni_search_filter import render_sni_search_filter
 from lead_finder.use_analyzed_companies import (
@@ -27,6 +28,11 @@ _SNI_KEY = "analyzed_sni_codes"
 _WEBSITE = {"Any": "any", "Has website": "yes", "No website": "no"}
 _CRAWL = {"Any": "any", "Crawled": "crawled", "Failed": "failed", "Not crawled": "missing"}
 _EMAIL = {"Any": "any", "Has email": "yes", "No email": "no"}
+_OUTREACH = {
+    "Any": "any",
+    "Follow-up due": "due",
+    **{label: status for status, label in STATUSES.items()},
+}
 
 
 def render_analyzed_tab() -> None:
@@ -112,8 +118,16 @@ def _saved_searches() -> list[SavedSearch]:
 
 
 def _render_filters(companies: list[ScoredCompany]) -> AnalyzedFilters:
-    columns = st.columns([2.4, 2.6, 1.5, 1.5, 1.5, 1.8], vertical_alignment="bottom")
-    text_column, sni_column, website_column, crawl_column, email_column, action_column = columns
+    columns = st.columns([2.2, 2.4, 1.3, 1.3, 1.3, 1.5, 1.8], vertical_alignment="bottom")
+    (
+        text_column,
+        sni_column,
+        website_column,
+        crawl_column,
+        email_column,
+        outreach_column,
+        action_column,
+    ) = columns
     text = text_column.text_input(
         "Name or org. number",
         key="analyzed_text",
@@ -123,6 +137,12 @@ def _render_filters(companies: list[ScoredCompany]) -> AnalyzedFilters:
     website = website_column.selectbox("Website", list(_WEBSITE), key="analyzed_website")
     crawl = crawl_column.selectbox("Crawl", list(_CRAWL), key="analyzed_crawl")
     email = email_column.selectbox("Email", list(_EMAIL), key="analyzed_email")
+    outreach = outreach_column.selectbox(
+        "Outreach",
+        list(_OUTREACH),
+        key="analyzed_outreach",
+        help="Where each company stands: contacted, replied, or due a follow-up today.",
+    )
     with action_column:
         clear_column, reload_column = st.columns(2)
         clear_column.button("Clear", key="analyzed_clear", on_click=_clear_filters)
@@ -139,11 +159,19 @@ def _render_filters(companies: list[ScoredCompany]) -> AnalyzedFilters:
         crawl=_CRAWL[str(crawl)],
         email=_EMAIL[str(email)],
         sni_codes=sni_codes,
+        outreach=_OUTREACH[str(outreach)],
     )
 
 
 def _reset_page_for_filters(filters: AnalyzedFilters) -> None:
-    token = (filters.text, filters.website, filters.crawl, filters.email, filters.sni_codes)
+    token = (
+        filters.text,
+        filters.website,
+        filters.crawl,
+        filters.email,
+        filters.sni_codes,
+        filters.outreach,
+    )
     if st.session_state.get("analyzed_filter_token") == token:
         return
     st.session_state["analyzed_filter_token"] = token
@@ -155,6 +183,7 @@ def _clear_filters() -> None:
     st.session_state["analyzed_website"] = "Any"
     st.session_state["analyzed_crawl"] = "Any"
     st.session_state["analyzed_email"] = "Any"
+    st.session_state["analyzed_outreach"] = "Any"
     st.session_state[_SNI_KEY] = []
 
 

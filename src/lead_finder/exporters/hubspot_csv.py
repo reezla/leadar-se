@@ -14,6 +14,9 @@ FIELDNAMES = [
     "Company domain name",
     "Suggested recipient",
     "Organization number",
+    "Decision maker name",
+    "Decision maker title",
+    "Decision maker email",
     "Lead score",
     "Industry codes (SNI)",
     "City",
@@ -87,6 +90,7 @@ def _row(
         "Company name": company.name,
         "Company domain name": _domain(company.domain),
         "Suggested recipient": _recipient(scored),
+        **_decision_maker_columns(scored),
         "Organization number": company.organization_number,
         "Lead score": str(scored.score),
         "Industry codes (SNI)": "; ".join(company.sni_codes),
@@ -135,6 +139,16 @@ def _website_columns(scored: ScoredCompany) -> dict[str, str]:
         "About text": "" if profile is None else profile.about_text or "",
         "Projects text": "" if profile is None else profile.projects_text or "",
         "Pages fetched": "" if profile is None else "; ".join(profile.pages_fetched),
+    }
+
+
+def _decision_maker_columns(scored: ScoredCompany) -> dict[str, str]:
+    profile = _profile(scored)
+    person = None if profile is None else profile.decision_maker
+    return {
+        "Decision maker name": "" if person is None else person.name,
+        "Decision maker title": "" if person is None else person.title,
+        "Decision maker email": "" if person is None else person.email,
     }
 
 

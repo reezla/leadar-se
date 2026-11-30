@@ -61,8 +61,14 @@ def render_outreach_preview(
         )
         st.markdown(link, unsafe_allow_html=True)
     _render_market_fit(draft.customer_fit, draft.customer_fit_reason)
-    if draft.suggested_recipient:
-        st.caption(f"Suggested recipient: {draft.suggested_recipient}")
+    profile = scored.website or draft.website
+    person = draft.decision_maker or (profile.decision_maker if profile is not None else None)
+    if person is not None:
+        st.caption(f"To: {person.label()}")
+        if draft.suggested_recipient and draft.suggested_recipient != person.email:
+            st.caption(f"Company inbox: {draft.suggested_recipient}")
+    elif draft.suggested_recipient:
+        st.caption(f"To: {draft.suggested_recipient} (no decision maker found on the site)")
     if draft.status == "no_website":
         st.warning(draft.detail or "No official website found.")
         return result

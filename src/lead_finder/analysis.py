@@ -15,7 +15,13 @@ import httpx
 from lead_finder.config import Settings, get_settings
 from lead_finder.matching import match_company
 from lead_finder.matching_catalog import MatchingCatalog, load_matching_catalog
-from lead_finder.models import CompanyAnalysis, ProductMatch, ProductPick, ScoredCompany
+from lead_finder.models import (
+    CompanyAnalysis,
+    ProductMatch,
+    ProductPick,
+    ScoredCompany,
+    ScoreReason,
+)
 from lead_finder.outreach_parse import normalize_customer_fit
 from lead_finder.outreach_prompt import spoken_company_name
 from lead_finder.scanner_catalog import ScannerCatalog, load_scanner_catalog
@@ -222,10 +228,32 @@ def parse_analysis(content: str, scanners: ScannerCatalog, text: str = "") -> Co
     )
 
 
+FIT_LABEL = "Website fit"
+FIT_POINTS = {"strong": 30, "moderate": 10, "weak": -20}
+NOT_RELEVANT_POINTS = -40
+
+
 def apply_analysis(scored: ScoredCompany, analysis: CompanyAnalysis) -> ScoredCompany:
+    reasons = rescored_reasons(scored.reasons, analysis)
     return scored.model_copy(
-        update={"analysis": analysis, "product_match": match_from_analysis(analysis)}
+        update={
+            "analysis": analysis,
+            "product_match": match_from_analysis(analysis),
+            "reasons": reasons,
+            "score": sum(reason.points for reason in reasons),
+        }
     )
+
+
+def rescored_reasons(reasons: list[ScoreReason], analysis: CompanyAnalysis) -> list[ScoreReason]:
+    """Replace any earlier website-fit adjustment, so re-analysis never stacks points."""
+    kept = [reason for reason in reasons if not reason.label.startswith(FIT_LABEL)]
+    if analysis.buyer_type == "not_relevant":
+        return [*kept, ScoreReason(label=f"{FIT_LABEL}: not relevant", points=NOT_RELEVANT_POINTS)]
+    points = FIT_POINTS.get(analysis.customer_fit)
+    if points is None:
+        return kept
+    return [*kept, ScoreReason(label=f"{FIT_LABEL}: {analysis.customer_fit}", points=points)]
 
 
 def match_from_analysis(analysis: CompanyAnalysis) -> ProductMatch:

@@ -214,17 +214,53 @@ def _job(*companies: ScoredCompany):  # noqa: ANN202
     )
 
 
-def test_generate_leads_reuses_saved_text_and_recommends_scanners() -> None:
-    from lead_finder.use_lead_crawl_pool import crawl_pending
+def test_recommend_scanners_analyzes_saved_text_without_crawling() -> None:
+    from lead_finder.use_lead_crawl_pool import analyze_pending
 
     job = _job(_scored())
-    analyzer = ProductAnalyzer(Settings(openai_api_key=None))
-    crawl_pending(job, settings=Settings(), crawler=_NoCrawl(), analyzer=analyzer)
+    job.kind = "analyze"
+    analyze_pending(
+        job, settings=Settings(), analyzer=ProductAnalyzer(Settings(openai_api_key=None))
+    )
     scored = job.result.companies[0]
-    assert job.snapshot()["summary"] == "Crawled 1 of 1."
+    assert job.snapshot()["summary"] == "Analyzed 1 of 1."
     assert scored.analysis is not None
     assert scored.analysis.recommended_product == "T1"
     assert scored.product_match is not None and scored.product_match.primary == "T1"
+
+
+def test_recommend_scanners_skips_companies_without_crawled_text() -> None:
+    from lead_finder.use_lead_crawl_pool import analyze_pending
+
+    uncrawled = _scored(about=None, status="").model_copy(
+        update={
+            "website": None,
+            "company": _scored().company.model_copy(update={"organization_number": "5560000009"}),
+        }
+    )
+    job = _job(_scored(), uncrawled)
+    job.kind = "analyze"
+    analyze_pending(
+        job, settings=Settings(), analyzer=ProductAnalyzer(Settings(openai_api_key=None))
+    )
+    assert job.snapshot()["summary"] == "Analyzed 1 of 1."
+    assert any("no crawled website text" in notice for notice in job.notices)
+    assert job.result.companies[1].analysis is None
+
+
+def test_generate_leads_recrawls_already_crawled_companies() -> None:
+    from lead_finder.use_lead_crawl_pool import crawl_pending
+
+    crawler = _FreshCrawl()
+    job = _job(_scored())
+    crawl_pending(
+        job,
+        settings=Settings(),
+        crawler=crawler,
+        analyzer=ProductAnalyzer(Settings(openai_api_key=None)),
+    )
+    assert crawler.urls == ["https://www.mattjanster.se/"]
+    assert job.result.companies[0].analysis is not None
 
 
 def test_generate_leads_crawls_new_companies_then_recommends() -> None:
@@ -270,12 +306,48 @@ def test_store_saves_without_analysis_columns_before_migration() -> None:
             return httpx.Response(400, json={"code": "PGRST204", "message": message})
         return httpx.Response(201)
 
-    store = HttpCompanyStore(
-        "https://x.supabase.co", "key", transport=httpx.MockTransport(handler)
-    )
+    store = HttpCompanyStore("https://x.supabase.co", "key", transport=httpx.MockTransport(handler))
     scored = apply_analysis(_scored(), CompanyAnalysis(recommended_product="T1"))
     outcome = store.save_companies([scored], include_crawl=True)
     assert outcome.error == ""
     assert len(bodies) == 2
     assert "recommended_product" not in bodies[1][0]
     assert bodies[1][0]["about_text"] == SITE
+
+
+def test_fit_adjusts_score_once_even_when_reanalyzed() -> None:
+    base = _scored().model_copy(update={"score": 70, "reasons": []})
+    strong = apply_analysis(base, CompanyAnalysis(recommended_product="T1", customer_fit="strong"))
+    assert strong.score == 30
+    again = apply_analysis(strong, CompanyAnalysis(recommended_product="T1", customer_fit="weak"))
+    assert again.score == -20
+    assert [reason.label for reason in again.reasons] == ["Website fit: weak"]
+    skip = apply_analysis(base, CompanyAnalysis(buyer_type="not_relevant", customer_fit="weak"))
+    assert skip.reasons[-1].label == "Website fit: not relevant"
+
+
+def test_decision_maker_round_trips_through_store_row() -> None:
+    from lead_finder.models import Contact
+    from lead_finder.use_company_store import crawl_patch
+
+    scored = _scored().model_copy(
+        update={
+            "website": WebsiteProfile(
+                url="https://www.mattjanster.se/",
+                about_text=SITE,
+                suggested_recipient="info@mattjanster.se",
+                decision_maker=Contact(
+                    name="Anna Svensson", title="VD", email="anna@mattjanster.se"
+                ),
+            )
+        }
+    )
+    patch = crawl_patch(scored)
+    assert patch["suggested_recipient"] == "info@mattjanster.se"
+    assert patch["decision_maker_email"] == "anna@mattjanster.se"
+    row = {"organization_number": "5567051304", "name": "A. N Mättjänster AB", **patch}
+    loaded = scored_from_store_row(row)
+    assert loaded.website is not None
+    assert loaded.website.suggested_recipient == "info@mattjanster.se"
+    assert loaded.website.decision_maker is not None
+    assert loaded.website.decision_maker.label() == "Anna Svensson (VD) <anna@mattjanster.se>"

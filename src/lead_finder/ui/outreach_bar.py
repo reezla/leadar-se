@@ -10,12 +10,14 @@ from lead_finder.providers.serper_search import SerperSearchError
 from lead_finder.ui.lead_queue import (
     continue_lead_queue,
     render_lead_queue_status,
+    start_analysis_queue,
     start_lead_queue,
 )
 from lead_finder.ui.notices import show_notices, show_successes, toast_success
 from lead_finder.ui.result_grid import queue_grid_refresh
 from lead_finder.use_company_search import SearchResult
 from lead_finder.use_company_store import get_company_store
+from lead_finder.use_lead_job import get_lead_job
 from lead_finder.use_lead_queue import (
     companies_to_crawl,
     estimate_crawl_seconds,
@@ -63,8 +65,17 @@ def render_outreach_bar(
             key=f"leads_{widget_key}",
             help=(
                 "Crawl each selected company's website, recommend Norrpoint scanners, "
-                "and save. Companies already crawled reuse their saved text and are "
-                "only analyzed."
+                "and save."
+            ),
+        )
+        analyze_clicked = st.button(
+            "Recommend scanners",
+            disabled=not usable or get_lead_job(session_key) is not None,
+            key=f"analyze_{widget_key}",
+            help=(
+                "Analyze the selected companies for scanner needs (Buyer, Scanner, "
+                "Alternatives, Confidence, Evidence) from their saved website text. "
+                "Nothing is crawled; companies without crawled text are skipped."
             ),
         )
     save_clicked = False
@@ -84,7 +95,7 @@ def render_outreach_bar(
     chosen, persist = resolve_outreach_selection(
         current,
         stored,
-        clicked=leads_clicked or find_clicked,
+        clicked=leads_clicked or find_clicked or analyze_clicked,
     )
     st.session_state[stored_key] = persist
     if save_clicked:
@@ -93,6 +104,9 @@ def render_outreach_bar(
         result = _find_websites(result, chosen, session_key=session_key)
     if leads_clicked:
         start_lead_queue(result, chosen, session_key=session_key)
+        st.rerun()
+    if analyze_clicked:
+        start_analysis_queue(result, chosen, session_key=session_key)
         st.rerun()
     render_lead_queue_status(session_key)
     return result

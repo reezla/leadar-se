@@ -79,7 +79,8 @@ def test_writer_without_api_key_returns_sell_template() -> None:
     )
     assert draft.status == "drafted"
     assert draft.subject == "3d-scanning hos er"
-    assert "Aquasvea AB" in draft.body
+    assert draft.body.startswith("Hej,\n")
+    assert "Aquasvea AB" not in draft.body
     assert "VA-projekt" in draft.body
     assert "Norrpoint" in draft.body
     assert "OPENAI_API_KEY is not configured" in draft.detail
@@ -201,7 +202,7 @@ def test_writer_falls_back_to_template_when_openai_fails() -> None:
         None,
     )
     assert draft.status == "drafted"
-    assert "Hej Aquasvea AB" in draft.body
+    assert draft.body.startswith("Hej,\n")
     assert draft.detail == "AI generation failed: OpenAI returned HTTP 500."
 
 
@@ -222,3 +223,26 @@ def test_writer_explains_rejected_openai_key() -> None:
     assert draft.detail == (
         "AI generation failed: OpenAI rejected OPENAI_API_KEY (HTTP 401)."
     )
+
+
+def test_template_greets_the_decision_maker_by_first_name() -> None:
+    from lead_finder.models import Contact
+    from lead_finder.outreach_write import template_greeting
+
+    profile = WebsiteProfile(
+        url="https://x.se/",
+        decision_maker=Contact(name="Anna Svensson", title="VD", email="anna@x.se"),
+    )
+    assert template_greeting(profile) == "Hej Anna,"
+    assert template_greeting(WebsiteProfile(url="https://x.se/")) == "Hej,"
+
+
+def test_prompt_names_the_recipient_and_greeting() -> None:
+    from lead_finder.models import Contact
+
+    profile = WebsiteProfile(
+        url="https://x.se/",
+        decision_maker=Contact(name="Anna Svensson", title="VD", email="anna@x.se"),
+    )
+    prompt = user_prompt(Company(organization_number="5560000000", name="X AB"), profile, None)
+    assert 'Recipient: Anna Svensson, VD. Greeting must be exactly "Hej Anna,".' in prompt

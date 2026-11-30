@@ -5,7 +5,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 
 from lead_finder.analysis import ProductAnalyzer, analyze_scored
 from lead_finder.config import Settings, get_settings
-from lead_finder.models import ScoredCompany
+from lead_finder.models import ScoredCompany, WebsiteProfile
 from lead_finder.providers.website_crawl import WebsiteCrawler
 from lead_finder.use_company_search import SearchResult
 from lead_finder.use_lead_crawl_lookup import (
@@ -61,6 +61,52 @@ def crawl_pending(
             owned.close()
         if owned_analyzer is not None:
             owned_analyzer.close()
+
+
+class _NoCrawl:
+    def crawl(self, url: str, *, source: str = "google") -> WebsiteProfile:
+        raise LookupError("Recommend scanners only analyzes saved website text")
+
+
+def analyze_pending(
+    job: LeadJob,
+    *,
+    settings: Settings | None = None,
+    analyzer: ProductAnalyzer | None = None,
+) -> None:
+    """Recommend scanners for selected companies from their saved website text. No crawling."""
+    settings = settings or get_settings()
+    owned = analyzer is None
+    analyzer = analyzer or _build_analyzer(settings)
+    try:
+        ready = [
+            scored
+            for org in job.pending
+            if (scored := scored_company(job.result, org)) is not None
+            and has_saved_site_text(scored)
+        ]
+        skipped = len(job.pending) - len(ready)
+        if skipped:
+            noun = "company has" if skipped == 1 else "companies have"
+            job.add_notice(
+                f"{skipped} selected {noun} no crawled website text yet. "
+                "Use Generate leads for those."
+            )
+        with job.lock:
+            job.total = len(ready)
+        if ready and not job.stop.is_set():
+            workers = max(1, min(settings.website_crawl_concurrency, len(ready)))
+            _run_pool(job, job.result, _NoCrawl(), ready, {}, workers, analyzer)
+        _finish(job, int(job.snapshot()["done"]))
+    except Exception as error:
+        logger.exception("Scanner analysis failed")
+        job.add_notice(f"Scanner analysis failed: {error}")
+        with job.lock:
+            job.error = str(error)
+            job.phase = "done"
+    finally:
+        if owned and analyzer is not None:
+            analyzer.close()
 
 
 def has_saved_site_text(scored: ScoredCompany) -> bool:
@@ -128,14 +174,16 @@ def _crawl_one(
 ) -> CrawlResult:
     if job.stop.is_set():
         return scored, None, None, True
-    if has_saved_site_text(scored):
+    if job.kind == "analyze":
+        if not has_saved_site_text(scored):
+            return scored, None, None, False
         _set_message(job, f"{scored.company.name}: recommending scanners...")
         stored = analyze_scored(scored, analyzer)
         record = crawl_record(
             scored.company.name,
             stored.website,
             status="crawled",
-            crawl_detail="Reused saved website text; scanners recommended.",
+            crawl_detail="Scanners recommended from saved website text.",
         )
         return stored, record, None, False
     stored, record, notice, stop = crawl_company_site(

@@ -120,3 +120,34 @@ def test_selected_org_numbers_ignore_bad_indexes() -> None:
         _crawled("5560000003", "Gamma", url=None),
     ]
     assert selected_org_numbers(rows, [1, 1, 9, -1]) == ["5560000003"]
+
+
+def test_saved_companies_come_first_and_filter_by_fit() -> None:
+    from lead_finder.models import CompanyAnalysis
+    from lead_finder.use_email_desk import SAVED_KEY, saved_view
+
+    def scored(org: str, score: int, fit: str = "", product: str | None = None) -> ScoredCompany:
+        analysis = CompanyAnalysis(recommended_product=product, customer_fit=fit) if fit else None
+        return ScoredCompany(
+            company=Company(organization_number=org, name=f"Co {org}"),
+            score=score,
+            reasons=[],
+            analysis=analysis,
+            crawl_status="crawled" if fit else None,
+        )
+
+    rows = [
+        scored("5560000001", 40, "weak"),
+        scored("5560000002", 90, "strong", "T1"),
+        scored("5560000003", 60, "moderate", "P2"),
+        scored("5560000004", 80),
+    ]
+    saved = SearchResult(
+        companies=rows, summary=SearchSummary(fetched=4, matched=4, incomplete=0)
+    )
+    assert source_entries({SAVED_KEY: saved})[0][1] == "Saved companies"
+    good = saved_view(rows, "fit")
+    assert [item.company.organization_number for item in good] == ["5560000002", "5560000003"]
+    assert len(saved_view(rows, "recommended")) == 2
+    assert len(saved_view(rows, "crawled")) == 3
+    assert [item.score for item in saved_view(rows, "all")] == [90, 80, 60, 40]

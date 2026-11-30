@@ -118,12 +118,25 @@ See `norrpoint-scanners.md` for the products and the logic, and `config/scanners
 
 - With `OPENAI_API_KEY` the model decides (optionally a different model via `ANALYSIS_MODEL`).
   Without it, the rules in `config/jobs.yaml` are used.
-- Select companies and click **Generate leads**. New companies are crawled and analyzed.
-  Companies that are already crawled reuse their saved website text and are only analyzed,
-  so selecting old rows is the way to add recommendations to them.
+- **Generate leads** crawls the selected companies and recommends scanners right after.
+- **Recommend scanners** analyzes selected companies that are already crawled, from their
+  saved website text, without crawling again. Use it for older rows or to re-run the analysis.
 - Apply `supabase/migrations/20261012135408_add_product_analysis.sql` first
   (`supabase db push`, or paste it in the SQL editor). Until then the app keeps working and
   saves without the analysis columns.
+
+## Contacts
+
+Each crawl keeps two addresses per company:
+
+- `suggested_recipient`: the company inbox (info@, kontakt@), or a published address.
+- `decision_maker_name/title/email`: one person with a decision role and a personal address,
+  best first: VD/CEO, then owner or founder, then technical or unit head (teknisk chef,
+  mätchef, avdelningschef …). Other staff addresses on the page are ignored.
+
+Contact and team pages (kontakt, medarbetare, personal, ledning) are read for addresses only and
+do not use the content page budget. Drafts greet the decision-maker by first name ("Hej Anna,"),
+otherwise "Hej,".
 
 ## HubSpot import
 

@@ -20,10 +20,10 @@ post-crawl analysis recommends products.
 
 ## How the app picks
 
-Select companies and click **Generate leads**. For each one:
+Select companies and click **Generate leads** (crawl + analysis), or **Recommend scanners**
+(analysis only, from text saved by an earlier crawl). For each one:
 
-1. **Crawl** the company website (home, about, projects). Companies already crawled reuse
-   their saved text instead.
+1. **Crawl** the company website (home, about, projects), unless only recommending.
 2. **Analyze** right after the crawl (`src/lead_finder/analysis.py`):
    - With `OPENAI_API_KEY`: the model reads the site text against `config/scanners.yaml` and returns the
      main scanner, up to 2 alternatives, buyer type, customer fit, whether they already scan, quotes

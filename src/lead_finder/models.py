@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from pydantic import BaseModel, Field, computed_field, field_validator
 
@@ -93,6 +93,22 @@ class CompanyAnalysis(BaseModel):
         return list(dict.fromkeys(names))
 
 
+class Contact(BaseModel):
+    """A named person on the company site who can plausibly decide on a purchase."""
+
+    name: str = ""
+    title: str = ""
+    email: str
+
+    def label(self) -> str:
+        title = f"({self.title})" if self.title else ""
+        who = " ".join(part for part in (self.name, title) if part)
+        return f"{who} <{self.email}>" if who else self.email
+
+    def first_name(self) -> str:
+        return self.name.split()[0] if self.name.strip() else ""
+
+
 class WebsiteProfile(BaseModel):
     url: str
     about_text: str | None = None
@@ -100,6 +116,7 @@ class WebsiteProfile(BaseModel):
     pages_fetched: list[str] = Field(default_factory=list)
     source: str = "google"
     suggested_recipient: str | None = None
+    decision_maker: Contact | None = None
 
 
 class OutreachDraft(BaseModel):
@@ -108,6 +125,7 @@ class OutreachDraft(BaseModel):
     status: str = "needs_review"
     detail: str = ""
     suggested_recipient: str | None = None
+    decision_maker: Contact | None = None
     website: WebsiteProfile | None = None
     customer_fit: str = ""
     customer_fit_reason: str = ""
@@ -125,6 +143,29 @@ class OutreachDraft(BaseModel):
         return value
 
 
+class OutreachTracking(BaseModel):
+    """Where a company stands in the outreach: status, last email sent and next follow-up."""
+
+    status: str = "new"
+    last_email_type: str | None = None
+    last_email_at: datetime | None = None
+    next_followup_at: date | None = None
+    notes: str = ""
+
+
+class SentEmail(BaseModel):
+    """One email that was actually sent to a company, kept as a permanent log entry."""
+
+    organization_number: str
+    recipient_email: str
+    recipient_name: str = ""
+    email_type: str = "initial"
+    sent_at: datetime
+    subject: str = ""
+    body: str = ""
+    gmail_thread_url: str | None = None
+
+
 class ScoredCompany(BaseModel):
     company: Company
     score: int
@@ -136,6 +177,7 @@ class ScoredCompany(BaseModel):
     crawl_detail: str = ""
     analysis: CompanyAnalysis | None = None
     outreach: OutreachDraft | None = None
+    tracking: OutreachTracking = Field(default_factory=OutreachTracking)
 
     @computed_field
     @property

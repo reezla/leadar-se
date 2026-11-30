@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urldefrag, urljoin, urlparse
@@ -9,18 +10,27 @@ import httpx
 from bs4 import BeautifulSoup
 
 from lead_finder.config import Settings
-from lead_finder.models import WebsiteProfile
-from lead_finder.providers.email_extract import suggested_email
+from lead_finder.models import Contact, WebsiteProfile
+from lead_finder.providers.email_extract import decision_maker, suggested_email
 from lead_finder.providers.google_search_parse import hostname
 from lead_finder.providers.js_shell import is_js_shell
 from lead_finder.providers.page_render import PageRenderer, PlaywrightRenderer
 from lead_finder.providers.rate_limit import HostRequestGate
 
 CONTACT_HINTS = ("kontakta oss", "kontakta-oss", "kontakt")
+PEOPLE_HINTS = ("medarbetare", "personal", "ledning", "organisation", "vart-team", "team")
 ABOUT_HINTS = ("om-oss", "omoss", "about-us", "about")
 PROJECT_HINTS = ("referens", "projekt", "project", "uppdrag", "pagaende", "pågående")
-PAGE_HINTS = (*CONTACT_HINTS, *ABOUT_HINTS, *PROJECT_HINTS)
+PAGE_HINTS = (*CONTACT_HINTS, *PEOPLE_HINTS, *ABOUT_HINTS, *PROJECT_HINTS)
 TEXT_LIMIT = 4_000
+# Contact and team pages are read for addresses only and do not use the content budget.
+CONTACT_PAGE_LIMIT = 2
+# Short text blocks seen on two or more pages are menus, footers or cookie banners.
+REPEATED_BLOCK_MAX_CHARS = 80
+_CHROME_CLASS = re.compile(
+    r"(^|[-_\s])(nav|navbar|navigation|menu|submenu|breadcrumbs?|cookie|cookies)([-_\s]|$)",
+    re.I,
+)
 
 
 class WebsiteCrawler:
@@ -72,21 +82,19 @@ class WebsiteCrawler:
         url = start_url(url)
         homepage = self._fetch(url, required=True)
         pages = [url]
-        about = [visible_text(homepage)]
-        projects: list[str] = []
         recipient = suggested_email(homepage, page_url=url)
+        person = decision_maker(homepage, page_url=url)
+        blocks: list[tuple[str, list[str]]] = [("home", page_blocks(homepage))]
         for link, html in self._fetch_pages(url, homepage):
             if html is None:
                 continue
             pages.append(link)
             recipient = recipient or suggested_email(html, page_url=link)
-            if _classify(link) == "contact":
-                continue
-            text = visible_text(html)
-            if _classify(link) == "projects":
-                projects.append(text)
-            else:
-                about.append(text)
+            person = _better_person(person, decision_maker(html, page_url=link))
+            kind = _classify(link)
+            if kind != "contact":
+                blocks.append((kind, page_blocks(html)))
+        about, projects = _texts_without_repeats(blocks)
         return WebsiteProfile(
             url=url,
             about_text=_join(about),
@@ -94,13 +102,14 @@ class WebsiteCrawler:
             pages_fetched=pages,
             source=source,
             suggested_recipient=recipient,
+            decision_maker=None if person is None else person[1],
         )
 
     def _fetch_pages(self, url: str, homepage: str) -> list[tuple[str, str | None]]:
         room = self.settings.website_crawl_max_pages - 1
         if room <= 0:
             return []
-        links = interesting_links(url, homepage)[:room]
+        links = pick_links(interesting_links(url, homepage), room)
         if len(links) <= 1:
             return [(link, self._fetch(link, required=False)) for link in links]
         workers = min(len(links), self.settings.website_crawl_per_host_in_flight)
@@ -200,6 +209,59 @@ def interesting_links(base_url: str, html: str) -> list[str]:
     return found
 
 
+def pick_links(links: list[str], room: int) -> list[str]:
+    """Up to two contact/team pages for addresses, then `room` content pages, projects first."""
+    contact = [link for link in links if _classify(link) == "contact"][:CONTACT_PAGE_LIMIT]
+    content = [link for link in links if _classify(link) != "contact"]
+    content.sort(key=lambda link: 0 if _classify(link) == "projects" else 1)
+    return [*contact, *content[:room]]
+
+
+def page_blocks(html: str) -> list[str]:
+    """Visible text split into blocks, without scripts, menus, headers, footers or banners."""
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style", "noscript", "svg", "nav", "footer", "header", "form"]):
+        tag.decompose()
+    for tag in soup.find_all(attrs={"role": ["navigation", "menu", "banner", "contentinfo"]}):
+        tag.decompose()
+    for tag in soup.find_all(True):
+        if tag.decomposed:
+            continue
+        marker = " ".join([*(tag.get("class") or []), str(tag.get("id") or "")])
+        if marker.strip() and _CHROME_CLASS.search(marker):
+            tag.decompose()
+    blocks = [" ".join(chunk.split()) for chunk in soup.get_text("\n", strip=True).split("\n")]
+    return [block for block in blocks if block]
+
+
+def _texts_without_repeats(pages: list[tuple[str, list[str]]]) -> tuple[list[str], list[str]]:
+    """Keep each short repeated block (menu, footer) only on the first page it appears on."""
+    seen: set[str] = set()
+    about: list[str] = []
+    projects: list[str] = []
+    for kind, blocks in pages:
+        kept = [
+            block
+            for block in blocks
+            if not (block in seen and len(block) <= REPEATED_BLOCK_MAX_CHARS)
+        ]
+        seen.update(blocks)
+        text = " ".join(kept)[:TEXT_LIMIT]
+        (projects if kind == "projects" else about).append(text)
+    return about, projects
+
+
+def _better_person(
+    current: tuple[int, Contact] | None,
+    found: tuple[int, Contact] | None,
+) -> tuple[int, Contact] | None:
+    if found is None:
+        return current
+    if current is None or found[0] < current[0]:
+        return found
+    return current
+
+
 def start_url(url: str) -> str:
     """Start from the site root when search handed us a contact/about/project subpage."""
     parsed = urlparse(urldefrag(url).url)
@@ -226,7 +288,7 @@ def visible_text(html: str, limit: int = TEXT_LIMIT) -> str:
 
 def _classify(url: str) -> str:
     path = urlparse(url).path.casefold()
-    if any(hint in path for hint in CONTACT_HINTS):
+    if any(hint in path for hint in (*CONTACT_HINTS, *PEOPLE_HINTS)):
         return "contact"
     if any(hint in path for hint in PROJECT_HINTS):
         return "projects"

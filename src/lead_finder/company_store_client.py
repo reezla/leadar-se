@@ -246,6 +246,26 @@ class HttpCompanyStore:
 
 
 def _post_companies(client: httpx.Client, rows: list[dict[str, object]]) -> SaveOutcome | None:
+    # PostgREST bulk upserts need every object to share the same keys (PGRST102). Rows only
+    # carry optional fields such as domain when they have a value, and filling the gaps with
+    # null would make merge-duplicates erase saved data, so upsert each key set on its own.
+    for group in _same_key_groups(rows):
+        failed = _post_company_group(client, group)
+        if failed is not None:
+            return failed
+    return None
+
+
+def _same_key_groups(rows: list[dict[str, object]]) -> list[list[dict[str, object]]]:
+    groups: dict[tuple[str, ...], list[dict[str, object]]] = {}
+    for row in rows:
+        groups.setdefault(tuple(sorted(row)), []).append(row)
+    return list(groups.values())
+
+
+def _post_company_group(
+    client: httpx.Client, rows: list[dict[str, object]]
+) -> SaveOutcome | None:
     response = _upsert(client, rows)
     if response.status_code >= 400 and _missing_column(response.text):
         logger.warning("Newer columns missing; saving without them. Apply the latest migrations.")

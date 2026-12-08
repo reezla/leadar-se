@@ -286,3 +286,60 @@ def _store(
         transport=httpx.MockTransport(handler),
     )
     return seen, store
+
+
+def test_save_companies_splits_rows_with_different_keys_into_uniform_upserts() -> None:
+    seen, store = _store()
+    with_domain = _scored(domain="https://example.se")
+    without_domain = _scored(domain=None)
+    without_domain = without_domain.model_copy(
+        update={
+            "company": without_domain.company.model_copy(
+                update={"organization_number": "556000-0002", "name": "Other AB"}
+            )
+        }
+    )
+    outcome = store.save_companies([with_domain, without_domain])
+    assert outcome.error == ""
+    posts = [request for request in seen if request.method == "POST"]
+    assert len(posts) == 2
+    for request in posts:
+        rows = json.loads(request.content)
+        assert len({tuple(sorted(row)) for row in rows}) == 1
+    bodies = [json.loads(request.content)[0] for request in posts]
+    assert bodies[0]["domain"] == "https://example.se"
+    assert "domain" not in bodies[1]
+
+
+def test_save_companies_keeps_missing_column_fallback_per_key_group() -> None:
+    from lead_finder.analysis import apply_analysis
+    from lead_finder.models import CompanyAnalysis
+
+    bodies: list[list[dict[str, object]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        rows = json.loads(request.content)
+        bodies.append(rows)
+        if len({tuple(sorted(row)) for row in rows}) != 1:
+            return httpx.Response(400, json={"code": "PGRST102"})
+        if "recommended_product" in rows[0]:
+            message = "Could not find the 'recommended_product' column (PGRST204)"
+            return httpx.Response(400, json={"code": "PGRST204", "message": message})
+        return httpx.Response(201)
+
+    store = HttpCompanyStore(
+        "http://supabase.test",
+        "sb_secret_test",
+        transport=httpx.MockTransport(handler),
+    )
+    analyzed = apply_analysis(_scored(), CompanyAnalysis(recommended_product="T1"))
+    plain = _scored(domain=None)
+    plain = plain.model_copy(
+        update={"company": plain.company.model_copy(update={"organization_number": "556000-0002"})}
+    )
+    outcome = store.save_companies([analyzed, plain])
+    assert outcome.error == ""
+    assert len(bodies) == 3
+    assert "recommended_product" in bodies[0][0]
+    assert "recommended_product" not in bodies[1][0]
+    assert "domain" not in bodies[2][0]
